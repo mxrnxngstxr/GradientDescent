@@ -1,39 +1,56 @@
 """Целевые функции, их производные и модели для МНК."""
-import numpy as np
 
-class targetFunction:
+from typing import Literal, TypeAlias
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray: TypeAlias = NDArray[np.float64]
+GradientMethod: TypeAlias = Literal["analit", "chisl"]
+
+
+class TargetFunction:
     """Класс целевой функции для оптимизации."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Инициализация объекта целевой функции."""
 
-    def f(self, theta):
-        """Вычисление значения целевой функции в точке theta.
+    def f(self, theta: ArrayLike) -> float:
+        """Вычисляет значение целевой функции в заданной точке.
 
         Args:
-            theta : Вектор параметров [x, y], в котором вычисляется значение функции
+            theta: Вектор параметров.
 
-        Return:
-            float: Значение целевой функции в точке theta
+        Returns:
+            Значение целевой функции.
+
+        Raises:
+            NotImplementedError: Если метод не переопределён в подклассе.
         """
+        raise NotImplementedError
 
-    def grad(self, theta, method, eps):
+    def grad(
+        self, theta: ArrayLike, gradient_method: GradientMethod, epsilon: float
+    ) -> FloatArray:
         """Вычисление градиента целевой функции выбранным методом.
 
         Args:
             theta : Вектор параметров [x, y], в котором вычисляется градиент
-            method : Способ вычисления градиента
-            eps : Шаг дифференцирования для численного
+            gradient_method : Способ вычисления градиента
+            epsilon : Шаг дифференцирования для численного
 
         Returns:
             Вектор градиента
         """
-        if method == "analit":
-            return self.GradAnalit(theta)
-        elif method == "chisl":
-            return self.GradChisl(theta, eps)
+        if gradient_method == "analit":
+            return self.grad_analytic(theta)
+        elif gradient_method == "chisl":
+            return self.grad_numerical(theta, epsilon)
+        raise ValueError(
+            f"Неизвестный способ вычисления градиента: {gradient_method!r}"
+        )
 
-    def GradAnalit(self, theta):
+    def grad_analytic(self, theta: ArrayLike) -> FloatArray:
         """Вычисление аналитического градиента целевой функции.
 
         Args:
@@ -42,28 +59,29 @@ class targetFunction:
         Return:
             Вектор градиента
         """
+        raise NotImplementedError
 
-    def GradChisl(self, theta, eps=1e-7):
+    def grad_numerical(self, theta: ArrayLike, epsilon: float = 1e-7) -> FloatArray:
         """Вычисление численного градиента.
 
         Args:
             theta : Вектор параметров [x, y], в котором вычисляется градиент
-            eps : Шаг дифференцирования.
+            epsilon : Шаг дифференцирования.
 
         Return:
             Вектор градиента
         """
         x, y = theta
         f0 = self.f(theta)
-        df_dx = (self.f(np.array([x + eps, y])) - f0) / eps
-        df_dy = (self.f(np.array([x, y + eps])) - f0) / eps
+        df_dx = (self.f(np.array([x + epsilon, y])) - f0) / epsilon
+        df_dy = (self.f(np.array([x, y + epsilon])) - f0) / epsilon
         return np.array([df_dx, df_dy])
 
 
-class Rosenbrock(targetFunction):
+class Rosenbrock(TargetFunction):
     """Целевая функция Розенброка."""
 
-    def f(self, theta):
+    def f(self, theta: ArrayLike) -> float:
         """Вычисление значения функции Розенброка в точке theta.
 
         Args:
@@ -76,7 +94,7 @@ class Rosenbrock(targetFunction):
         x, y = theta
         return (1 - x) ** 2 + 100 * (y - x**2) ** 2
 
-    def GradAnalit(self, theta):
+    def grad_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический градиент функции Розенброка.
 
         Args:
@@ -87,11 +105,11 @@ class Rosenbrock(targetFunction):
         """
 
         x, y = theta
-        gradX = -2 * (1 - x) - 400 * x * (y - x**2)
-        gradY = 200 * (y - x**2)
-        return np.array([gradX, gradY])
+        grad_x = -2 * (1 - x) - 400 * x * (y - x**2)
+        grad_y = 200 * (y - x**2)
+        return np.array([grad_x, grad_y])
 
-    def HessianAnalit(self, theta):
+    def hessian_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический Гессиан функции Розенброка.
 
         Args:
@@ -101,14 +119,14 @@ class Rosenbrock(targetFunction):
             Матрица Гессиана размера (2, 2) в точке theta
         """
         x, y = theta
-        H = np.zeros((2, 2))
-        H[0, 0] = 2 - 400 * (y - 3 * x**2)
-        H[0, 1] = -400 * x
-        H[1, 0] = -400 * x
-        H[1, 1] = 200
-        return H
+        hessian = np.zeros((2, 2))
+        hessian[0, 0] = 2 - 400 * (y - 3 * x**2)
+        hessian[0, 1] = -400 * x
+        hessian[1, 0] = -400 * x
+        hessian[1, 1] = 200
+        return hessian
 
-    def residuals(self, theta):
+    def residuals(self, theta: ArrayLike) -> FloatArray:
         """Вектор невязок r(theta), такой что f(theta) = sum(r_i^2).
 
         Args:
@@ -121,7 +139,7 @@ class Rosenbrock(targetFunction):
         x, y = theta
         return np.array([1 - x, 10 * (y - x**2)])
 
-    def jacobian(self, theta):
+    def jacobian(self, theta: ArrayLike) -> FloatArray:
         """Матрица Якоби вектора невязок r(theta).
 
         Args:
@@ -132,14 +150,14 @@ class Rosenbrock(targetFunction):
         """
 
         x, _y = theta
-        J = np.array([[-1.0, 0.0], [-20.0 * x, 10.0]])
-        return J
+        jacobian_matrix = np.array([[-1.0, 0.0], [-20.0 * x, 10.0]])
+        return jacobian_matrix
 
 
-class Himmelblay(targetFunction):
+class Himmelblay(TargetFunction):
     """Целевая функция Химмельблау."""
 
-    def f(self, theta):
+    def f(self, theta: ArrayLike) -> float:
         """Вычисление значения функции Химмельблау в точке theta.
 
         Args:
@@ -151,7 +169,7 @@ class Himmelblay(targetFunction):
         x, y = theta
         return (x**2 + y - 11) ** 2 + (x + y**2 - 7) ** 2
 
-    def GradAnalit(self, theta):
+    def grad_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический градиент функции Химмельблау.
 
         Args:
@@ -161,11 +179,11 @@ class Himmelblay(targetFunction):
             Вектор градиента
         """
         x, y = theta
-        gradX = 4 * x * (x**2 + y - 11) + 2 * (x + y**2 - 7)
-        gradY = 2 * (x**2 + y - 11) + 4 * y * (x + y**2 - 7)
-        return np.array([gradX, gradY])
+        grad_x = 4 * x * (x**2 + y - 11) + 2 * (x + y**2 - 7)
+        grad_y = 2 * (x**2 + y - 11) + 4 * y * (x + y**2 - 7)
+        return np.array([grad_x, grad_y])
 
-    def HessianAnalit(self, theta):
+    def hessian_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический Гессиан функции Химмельблау.
 
         Args:
@@ -175,14 +193,14 @@ class Himmelblay(targetFunction):
             Матрица Гессиана размера (2, 2) в точке theta.
         """
         x, y = theta
-        H = np.zeros((2, 2))
-        H[0, 0] = 12 * x**2 + 4 * y - 42
-        H[0, 1] = 4 * x + 4 * y
-        H[1, 0] = 4 * x + 4 * y
-        H[1, 1] = 12 * y**2 + 4 * x - 26
-        return H
+        hessian = np.zeros((2, 2))
+        hessian[0, 0] = 12 * x**2 + 4 * y - 42
+        hessian[0, 1] = 4 * x + 4 * y
+        hessian[1, 0] = 4 * x + 4 * y
+        hessian[1, 1] = 12 * y**2 + 4 * x - 26
+        return hessian
 
-    def residuals(self, theta):
+    def residuals(self, theta: ArrayLike) -> FloatArray:
         """Вектор невязок r(theta), такой что f(theta) = sum(r_i^2).
 
         Args:
@@ -194,7 +212,7 @@ class Himmelblay(targetFunction):
         x, y = theta
         return np.array([x**2 + y - 11, x + y**2 - 7])
 
-    def jacobian(self, theta):
+    def jacobian(self, theta: ArrayLike) -> FloatArray:
         """Матрица Якоби вектора невязок r(theta).
 
         Args:
@@ -204,14 +222,14 @@ class Himmelblay(targetFunction):
             Матрица Якоби размера (2, 2) в точке theta
         """
         x, y = theta
-        J = np.array([[2 * x, 1], [1, 2 * y]])
-        return J
+        jacobian_matrix = np.array([[2 * x, 1], [1, 2 * y]])
+        return jacobian_matrix
 
 
-class Rastrigin(targetFunction):
+class Rastrigin(TargetFunction):
     """Целевая функция Растригина."""
 
-    def f(self, theta):
+    def f(self, theta: ArrayLike) -> float:
         """Вычисление значения функции Растригина в точке theta.
 
         Args:
@@ -226,7 +244,7 @@ class Rastrigin(targetFunction):
             20 + x**2 + y**2 - 10 * np.cos(2 * np.pi * x) - 10 * np.cos(2 * np.pi * y)
         )
 
-    def GradAnalit(self, theta):
+    def grad_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический градиент функции Растригина.
 
         Args:
@@ -237,11 +255,11 @@ class Rastrigin(targetFunction):
         """
 
         x, y = theta
-        gradX = 2 * x + 20 * np.pi * np.sin(2 * np.pi * x)
-        gradY = 2 * y + 20 * np.pi * np.sin(2 * np.pi * y)
-        return np.array([gradX, gradY])
+        grad_x = 2 * x + 20 * np.pi * np.sin(2 * np.pi * x)
+        grad_y = 2 * y + 20 * np.pi * np.sin(2 * np.pi * y)
+        return np.array([grad_x, grad_y])
 
-    def HessianAnalit(self, theta):
+    def hessian_analytic(self, theta: ArrayLike) -> FloatArray:
         """Аналитический Гессиан функции Растригина.
 
         Args:
@@ -252,14 +270,14 @@ class Rastrigin(targetFunction):
         """
 
         x, y = theta
-        H = np.zeros((2, 2))
-        H[0, 0] = 2 + 40 * np.pi**2 * np.cos(2 * np.pi * x)
-        H[0, 1] = 0
-        H[1, 0] = 0
-        H[1, 1] = 2 + 40 * np.pi**2 * np.cos(2 * np.pi * y)
-        return H
+        hessian = np.zeros((2, 2))
+        hessian[0, 0] = 2 + 40 * np.pi**2 * np.cos(2 * np.pi * x)
+        hessian[0, 1] = 0
+        hessian[1, 0] = 0
+        hessian[1, 1] = 2 + 40 * np.pi**2 * np.cos(2 * np.pi * y)
+        return hessian
 
-    def residuals(self, theta):
+    def residuals(self, theta: ArrayLike) -> FloatArray:
         """Вектор невязок r(theta), такой что f(theta) ≈ sum(r_i²).
 
         Args:
@@ -280,7 +298,7 @@ class Rastrigin(targetFunction):
             ]
         )
 
-    def jacobian(self, theta):
+    def jacobian(self, theta: ArrayLike) -> FloatArray:
         """Матрица Якоби вектора невязок r(theta).
 
         Args:
@@ -291,7 +309,7 @@ class Rastrigin(targetFunction):
         """
 
         x, y = theta
-        J = np.array(
+        jacobian_matrix = np.array(
             [
                 [0, 0],
                 [1, 0],
@@ -300,13 +318,13 @@ class Rastrigin(targetFunction):
                 [0, np.sqrt(20) * np.pi * np.cos(np.pi * y)],
             ]
         )
-        return J
+        return jacobian_matrix
 
 
-class RosenbrockND(targetFunction):
+class RosenbrockND(TargetFunction):
     """N-мерное обобщение функции Розенброка."""
 
-    def __init__(self, n=6):
+    def __init__(self, n: int = 6) -> None:
         """Инициализация n-мерной функции Розенброка.
 
         Args:
@@ -315,7 +333,7 @@ class RosenbrockND(targetFunction):
 
         self.n = n
 
-    def f(self, theta):
+    def f(self, theta: ArrayLike) -> float:
         """Вычисление значения n-мерной функции Розенброка в точке theta.
 
         Args:
@@ -331,33 +349,39 @@ class RosenbrockND(targetFunction):
         return result
 
 
-class ExponentialFit(targetFunction):
+class ExponentialFit(TargetFunction):
     """Модель нелинейной регрессии y = a*exp(-b*x) + c."""
 
-    def __init__(self, x_data, y_data):
+    def __init__(self, x_data: ArrayLike, y_data: ArrayLike) -> None:
+        """Сохраняет экспериментальные точки для аппроксимации."""
         self.x = np.asarray(x_data, dtype=float)
         self.y = np.asarray(y_data, dtype=float)
 
-    def model(self, theta, x):
+    def model(self, theta: ArrayLike, x: ArrayLike) -> FloatArray:
+        """Вычисляет экспоненциальную модель в заданных точках x."""
         a, b, c = theta
         return a * np.exp(-b * np.asarray(x)) + c
 
-    def residuals(self, theta):
+    def residuals(self, theta: ArrayLike) -> FloatArray:
+        """Возвращает вектор разностей модели и наблюдений."""
         return self.model(theta, self.x) - self.y
 
-    def f(self, theta):
+    def f(self, theta: ArrayLike) -> float:
+        """Возвращает сумму квадратов невязок."""
         r = self.residuals(theta)
         return float(r @ r)
 
-    def jacobian(self, theta):
+    def jacobian(self, theta: ArrayLike) -> FloatArray:
+        """Вычисляет матрицу Якоби вектора невязок."""
         a, b, _c = theta
         e = np.exp(-b * self.x)
         return np.column_stack((e, -a * self.x * e, np.ones_like(self.x)))
 
-    def GradAnalit(self, theta):
+    def grad_analytic(self, theta: ArrayLike) -> FloatArray:
+        """Вычисляет аналитический градиент суммы квадратов невязок."""
         return 2.0 * self.jacobian(theta).T @ self.residuals(theta)
 
-    def HessianAnalit(self, theta):
-        J = self.jacobian(theta)
-        return 2.0 * J.T @ J
-
+    def hessian_analytic(self, theta: ArrayLike) -> FloatArray:
+        """Возвращает приближение Гессиана через матрицу Якоби."""
+        jacobian_matrix = self.jacobian(theta)
+        return 2.0 * jacobian_matrix.T @ jacobian_matrix

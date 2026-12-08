@@ -1,13 +1,21 @@
 """Построение графиков и печать таблиц результатов."""
-import numpy as np
+
+from collections.abc import Sequence
+from typing import Any
+
 import matplotlib.pyplot as plt
-from realization.config import RESULTS_DIR, SHOW_PLOTS
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from realization.paths import RESULTS_DIR, SHOW_PLOTS
 
 
-def prepare_results_dir():
+def prepare_results_dir() -> None:
+    """Создаёт каталог для сохранения графиков, если его ещё нет."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-def save_figure(fig, filename):
+
+def save_figure(fig: Any, filename: str) -> None:
     """Единообразное сохранение графика и его необязательный показ."""
     prepare_results_dir()
     fig.savefig(RESULTS_DIR / filename, dpi=220, bbox_inches="tight")
@@ -16,29 +24,55 @@ def save_figure(fig, filename):
     plt.close(fig)
 
 
-def _make_grid(func, bounds, points=180):
+def _make_grid(
+    func: Any, bounds: Sequence[tuple[float, float]], points: int = 80
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Вычисляет значения двумерной целевой функции на сетке."""
     x = np.linspace(bounds[0][0], bounds[0][1], points)
     y = np.linspace(bounds[1][0], bounds[1][1], points)
-    X, Y = np.meshgrid(x, y)
-    Z = np.empty_like(X, dtype=float)
+    x_grid, y_grid = np.meshgrid(x, y)
+    function_values = np.empty_like(x_grid, dtype=float)
     for i in range(points):
         for j in range(points):
-            Z[i, j] = func.f(np.array([X[i, j], Y[i, j]]))
-    return X, Y, Z
+            function_values[i, j] = func.f(np.array([x_grid[i, j], y_grid[i, j]]))
+    return x_grid, y_grid, function_values
 
 
-def plot_trajectory(func, trajectory, bounds, title, filename, true_min=None):
+def plot_trajectory(
+    func: Any,
+    trajectory: ArrayLike,
+    bounds: Sequence[tuple[float, float]],
+    title: str,
+    filename: str,
+    true_min: ArrayLike | None = None,
+) -> None:
     """Линии уровня функции и траектория оптимизации."""
     trajectory = np.asarray(trajectory, dtype=float)
-    X, Y, Z = _make_grid(func, bounds)
+    x_grid, y_grid, function_values = _make_grid(func, bounds)
     fig, ax = plt.subplots(figsize=(9, 7))
-    levels = np.geomspace(max(float(np.nanmin(Z[Z > 0])) if np.any(Z > 0) else 1e-8, 1e-8),
-                          max(float(np.nanmax(Z)), 1.0), 35)
+    levels = np.geomspace(
+        max(
+            float(np.nanmin(function_values[function_values > 0]))
+            if np.any(function_values > 0)
+            else 1e-8,
+            1e-8,
+        ),
+        max(float(np.nanmax(function_values)), 1.0),
+        35,
+    )
     try:
-        contour = ax.contour(X, Y, Z, levels=levels, cmap="viridis", linewidths=0.65)
+        contour = ax.contour(
+            x_grid,
+            y_grid,
+            function_values,
+            levels=levels,
+            cmap="viridis",
+            linewidths=0.65,
+        )
     except ValueError:
-        contour = ax.contour(X, Y, Z, levels=35, cmap="viridis", linewidths=0.65)
+        contour = ax.contour(
+            x_grid, y_grid, function_values, levels=35, cmap="viridis", linewidths=0.65
+        )
     ax.clabel(contour, inline=True, fontsize=7)
     ax.plot(trajectory[:, 0], trajectory[:, 1], "r.-", ms=3, lw=1.0, label="Траектория")
     ax.scatter(*trajectory[0], marker="o", s=65, label="Начальная точка", zorder=4)
@@ -51,7 +85,9 @@ def plot_trajectory(func, trajectory, bounds, title, filename, true_min=None):
     save_figure(fig, filename)
 
 
-def print_table(headers, rows, title=None):
+def print_table(
+    headers: Sequence[str], rows: Sequence[Sequence[Any]], title: str | None = None
+) -> None:
     """Печатает компактную таблицу результатов в консоль."""
     if title:
         print("\n" + title)
@@ -62,10 +98,16 @@ def print_table(headers, rows, title=None):
             widths[i] = max(widths[i], len(value))
     line = "+" + "+".join("-" * (w + 2) for w in widths) + "+"
     print(line)
-    print("|" + "|".join(" " + str(h).ljust(widths[i]) + " " for i, h in enumerate(headers)) + "|")
+    print(
+        "|"
+        + "|".join(" " + str(h).ljust(widths[i]) + " " for i, h in enumerate(headers))
+        + "|"
+    )
     print(line)
     for row in rendered:
-        print("|" + "|".join(" " + row[i].ljust(widths[i]) + " " for i in range(len(headers))) + "|")
+        print(
+            "|"
+            + "|".join(" " + row[i].ljust(widths[i]) + " " for i in range(len(headers)))
+            + "|"
+        )
     print(line)
-
-_save_figure = save_figure

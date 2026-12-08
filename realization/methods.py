@@ -1,38 +1,73 @@
 """Алгоритмы численной оптимизации."""
+
+from abc import ABC, abstractmethod
+from typing import Any, TypeAlias
+
 import numpy as np
-from abc import ABC
-from realization.functions import targetFunction
+from numpy.typing import ArrayLike, NDArray
+
+from realization.functions import TargetFunction
+from realization.steps import LambdaMethod
+
+FloatArray: TypeAlias = NDArray[np.float64]
+Trajectory: TypeAlias = list[FloatArray]
+OptimizationResult: TypeAlias = tuple[FloatArray, float, Trajectory]
+
+
+def _initial_state(theta_0: ArrayLike) -> tuple[FloatArray, Trajectory]:
+    """Создаёт копию начальной точки и начальную историю траектории."""
+    theta = np.asarray(theta_0, dtype=float).copy()
+    return theta, [theta.copy()]
+
+
+def _optimization_result(
+    objective: TargetFunction, theta: FloatArray, trajectory: Trajectory
+) -> OptimizationResult:
+    """Формирует единообразный результат оптимизации."""
+    return theta, float(objective.f(theta)), trajectory
+
 
 class Optimizer(ABC):
     """Абстрактный базовый класс для оптимизаторов на основе градиентного спуска."""
 
-    def optimize(self, f, theta_0, limIter, methodGrad):
+    @abstractmethod
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск процесса оптимизации целевой функции."""
 
 
 class FGD(Optimizer):
     """Градиентный спуск (Fixed Gradient Descent)."""
 
-    def __init__(self, lambdaMethod, eps, limIter):
+    def __init__(
+        self, step_method: LambdaMethod, epsilon: float, max_iterations: int
+    ) -> None:
         """Инициализация метода градиентного спуска.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            eps : Порог нормы градиента для остановки
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            epsilon : Порог нормы градиента для остановки
+            max_iterations : Максимальное число итераций
         """
 
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f: targetFunction, theta_0, methodGrad):
+    def optimize(
+        self, f: TargetFunction, theta_0: ArrayLike, gradient_method: str
+    ) -> OptimizationResult:
         """Запуск градиентного спуска для минимизации целевой функции.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            methodGrad : Способ вычисления градиента
+            gradient_method : Способ вычисления градиента
 
         Return:
             theta : найденная точка минимума
@@ -40,45 +75,50 @@ class FGD(Optimizer):
             trajectory : история всех посещённых точек
         """
 
-        theta = theta_0.copy()
-        traectoria = [theta.copy()]
-        for i in range(self.limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
-            if np.linalg.norm(g) < self.eps:
+        theta, trajectory = _initial_state(theta_0)
+        for i in range(self.max_iterations):
+            g = f.grad(theta, gradient_method, 1e-6)
+            if np.linalg.norm(g) < self.epsilon:
                 break
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, g)
-            thetaNext = theta - lambdaStep * g
-            traectoria.append(thetaNext)
-            theta = thetaNext
-        return theta, f.f(theta), traectoria
+            step_size = self.step_method.step_length(f, theta, g)
+            next_theta = theta - step_size * g
+            trajectory.append(next_theta)
+            theta = next_theta
+        return _optimization_result(f, theta, trajectory)
 
 
 class CWGD(Optimizer):
     """Координатный градиентный спуск (Coordinate-Wise Gradient Descent)."""
 
-    def __init__(self, lambdaMethod, random=True):
+    def __init__(self, step_method: LambdaMethod, random: bool = True) -> None:
         """Инициализация метода координатного градиентного спуска.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
+            step_method : Стратегия выбора длины шага
             random : Если True — координаты на каждой
                 итерации обходятся в случайном порядке
                 Если False — в порядке 0, 1, ..., n-1
         """
 
-        self.eps = 1e-6
-        self.limIter = 1000
+        self.epsilon = 1e-6
+        self.max_iterations = 1000
         self.random = random
-        self.lambdaMethod = lambdaMethod
+        self.step_method = step_method
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
-        """Запуск координатного градиентного спуска.
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
+        """Выполняет градиентный спуск с импульсом.
 
         Args:
             f : Объект целевой функции,
             theta_0 : Начальное приближение
-            limIter : Максимальное число внешних итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число внешних итераций
+            gradient_method : Способ вычисления градиента
 
         Return:
             theta : найденная точка минимума
@@ -86,257 +126,344 @@ class CWGD(Optimizer):
             trajectory : история всех посещённых точек
 
         """
-        theta = theta_0.copy()
-        traectoria = [theta.copy()]
+        theta, trajectory = _initial_state(theta_0)
         n = len(theta)
 
-        for iteration in range(limIter):
+        for iteration in range(max_iterations):
             if self.random:
                 indices = np.random.permutation(n)
             else:
                 indices = np.arange(n)
 
             for j in indices:
-                grad = f.grad(theta, methodGrad, 1e-6)
-                lambdaStep = self.lambdaMethod.stepLambda(f, theta, grad)
-                theta[j] = theta[j] - lambdaStep * grad[j]
+                grad = f.grad(theta, gradient_method, 1e-6)
+                step_size = self.step_method.step_length(f, theta, grad)
+                theta[j] = theta[j] - step_size * grad[j]
 
-            traectoria.append(theta.copy())
+            trajectory.append(theta.copy())
 
-        return theta, f.f(theta), traectoria
+        return _optimization_result(f, theta, trajectory)
 
 
 class MomentumGD(Optimizer):
-    def __init__(self, lambdaMethod, b=0.95, eps=1e-6, limIter=1000):
-        self.b = b
-        self.lambdaMethod = lambdaMethod
-        self.eps = 1e-6
-        self.limIter = 1000
+    """Градиентный спуск с экспоненциальным накоплением импульса."""
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        momentum_coefficient: float = 0.95,
+        epsilon: float = 1e-6,
+        max_iterations: int = 1000,
+    ) -> None:
+        """Инициализирует метод моментума.
+
+        Args:
+            step_method: Стратегия выбора длины шага.
+            momentum_coefficient: Коэффициент затухания импульса.
+            epsilon: Порог нормы градиента для остановки.
+            max_iterations: Максимальное число итераций.
+        """
+        self.momentum_coefficient = momentum_coefficient
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
+
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск координатного градиентного спуска.
 
         Args:
             f : Объект целевой функции,
             theta_0 : Начальное приближение
-            limIter : Максимальное число внешних итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число внешних итераций
+            gradient_method : Способ вычисления градиента
 
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
-        theta = theta_0.copy()
-        traectoria = [theta]
-        V = np.zeros_like(theta)
-        for i in range(limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
-            V = self.b * V + (1 - self.b) * g
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, V)
-            theta = theta - lambdaStep * V
-            traectoria.append(theta)
-        return theta, f.f(theta), traectoria
+        theta, trajectory = _initial_state(theta_0)
+        momentum_buffer = np.zeros_like(theta)
+        for i in range(min(max_iterations, self.max_iterations)):
+            g = f.grad(theta, gradient_method, 1e-6)
+            if np.linalg.norm(g) < self.epsilon:
+                break
+            momentum_buffer = (
+                self.momentum_coefficient * momentum_buffer
+                + (1 - self.momentum_coefficient) * g
+            )
+            step_size = self.step_method.step_length(f, theta, momentum_buffer)
+            theta = theta - step_size * momentum_buffer
+            trajectory.append(theta.copy())
+        return _optimization_result(f, theta, trajectory)
 
 
 class NesterovGD(Optimizer):
     """Градиентный спуск Нестерова."""
 
-    def __init__(self, lambdaMethod, b=0.9, eps=1e-6, limIter=1000):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        momentum_coefficient: float = 0.9,
+        epsilon: float = 1e-6,
+        max_iterations: int = 1000,
+    ) -> None:
         """Инициализация метода градиентного спуска Нестерова.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            b : Коэффициент импульса (momentum)
-            eps : Порог нормы для критериев остановки
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            momentum_coefficient : Коэффициент импульса (momentum)
+            epsilon : Порог нормы для критериев остановки
+            max_iterations : Максимальное число итераций
         """
 
-        self.b = b
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
+        self.momentum_coefficient = momentum_coefficient
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск градиентного спуска Нестерова.
 
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
-        theta = np.array(theta_0.copy(), dtype=float)
-        traectoria = [theta.copy()]
+        theta, trajectory = _initial_state(theta_0)
 
-        V = np.zeros_like(theta)
+        momentum_buffer = np.zeros_like(theta)
 
-        for i in range(limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
+        for i in range(max_iterations):
+            g = f.grad(theta, gradient_method, 1e-6)
 
-            if np.linalg.norm(g) < self.eps:
+            if np.linalg.norm(g) < self.epsilon:
                 break
 
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, -g)
-            theta_lookahead = theta - lambdaStep * self.b * V
-            g_lookahead = f.grad(theta_lookahead, methodGrad, 1e-6)
-            V = self.b * V + g_lookahead
-            theta = theta - lambdaStep * V
-            traectoria.append(theta.copy())
+            step_size = self.step_method.step_length(f, theta, -g)
+            theta_lookahead = (
+                theta - step_size * self.momentum_coefficient * momentum_buffer
+            )
+            g_lookahead = f.grad(theta_lookahead, gradient_method, 1e-6)
+            momentum_buffer = self.momentum_coefficient * momentum_buffer + g_lookahead
+            theta = theta - step_size * momentum_buffer
+            trajectory.append(theta.copy())
 
-            if np.linalg.norm(lambdaStep * V) < self.eps:
+            if np.linalg.norm(step_size * momentum_buffer) < self.epsilon:
                 break
 
-        return theta, f.f(theta), traectoria
+        return _optimization_result(f, theta, trajectory)
 
 
 class AdaGrad(Optimizer):
     """Адаптивный градиентный спуск (AdaGrad)."""
 
-    def __init__(self, lambdaMethod, eps=1e-6, limIter=1000):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        epsilon: float = 1e-6,
+        max_iterations: int = 1000,
+    ) -> None:
         """Инициализация метода адаптивного градиентного спуска.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            eps : Малая добавка для устойчивости деления
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            epsilon : Малая добавка для устойчивости деления
+            max_iterations : Максимальное число итераций
         """
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск метода адаптивного градиентного спуска.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
 
-        theta = np.array(theta_0.copy())
-        traectoria = [theta]
-        G = np.zeros_like(theta)
-        for i in range(limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
-            G = G + g**2
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, g)
-            adaptive_step = lambdaStep / (np.sqrt(G) + self.eps)
+        theta, trajectory = _initial_state(theta_0)
+        accumulated_squared_gradient = np.zeros_like(theta)
+        for i in range(max_iterations):
+            g = f.grad(theta, gradient_method, 1e-6)
+            accumulated_squared_gradient = accumulated_squared_gradient + g**2
+            step_size = self.step_method.step_length(f, theta, g)
+            adaptive_step = step_size / (
+                np.sqrt(accumulated_squared_gradient) + self.epsilon
+            )
             theta = theta - adaptive_step * g
-            traectoria.append(theta)
-        return theta, f.f(theta), traectoria
+            trajectory.append(theta)
+        return _optimization_result(f, theta, trajectory)
 
 
 class RMSprop(Optimizer):
     """Метод RMSprop (Root Mean Square Propagation)."""
 
-    def __init__(self, lambdaMethod, gamma=0.9, eps=1e-6, limIter=1000):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        gamma: float = 0.9,
+        epsilon: float = 1e-6,
+        max_iterations: int = 1000,
+    ) -> None:
         """Инициализация метода RMSprop.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
+            step_method : Стратегия выбора длины шага
             gamma : Коэффициент затухания для скользящего среднего
-            eps : Малая добавка для устойчивости деления
-            limIter : Максимальное число итераций
+            epsilon : Малая добавка для устойчивости деления
+            max_iterations : Максимальное число итераций
         """
 
         super().__init__()
-        self.lambdaMethod = lambdaMethod
+        self.step_method = step_method
         self.gamma = gamma
-        self.eps = eps
-        self.limIter = limIter
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск метода RMSprop.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
 
-        theta = np.array(theta_0.copy(), dtype=float)
-        traectoria = [theta]
-        S = np.zeros_like(theta)
-        for i in range(limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
-            S = self.gamma * S + (1 - self.gamma) * g**2
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, g)
-            adaptive_step = lambdaStep / (np.sqrt(S) + self.eps)
+        theta, trajectory = _initial_state(theta_0)
+        squared_gradient_average = np.zeros_like(theta)
+        for i in range(max_iterations):
+            g = f.grad(theta, gradient_method, 1e-6)
+            squared_gradient_average = (
+                self.gamma * squared_gradient_average + (1 - self.gamma) * g**2
+            )
+            step_size = self.step_method.step_length(f, theta, g)
+            adaptive_step = step_size / (
+                np.sqrt(squared_gradient_average) + self.epsilon
+            )
             theta = theta - adaptive_step * g
-            traectoria.append(theta)
-        return theta, f.f(theta), traectoria
+            trajectory.append(theta)
+        return _optimization_result(f, theta, trajectory)
 
 
 class Adam(Optimizer):
     """Метод Adam (Adaptive Moment Estimation)."""
 
-    def __init__(self, lambdaMethod, b1, b2, eps=1e-6, limIter=1000):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        beta_1: float,
+        beta_2: float,
+        epsilon: float = 1e-6,
+        max_iterations: int = 1000,
+    ) -> None:
         """Инициализация метода Adam.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            b1 : Коэффициент затухания для первого момента
-            b2 : Коэффициент затухания для второго момента
-            eps : Малая добавка для устойчивости деления
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            beta_1 : Коэффициент затухания для первого момента
+            beta_2 : Коэффициент затухания для второго момента
+            epsilon : Малая добавка для устойчивости деления
+            max_iterations : Максимальное число итераций
         """
 
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
-        self.b1 = b1
-        self.b2 = b2
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
+        self.beta_1 = beta_1
+        self.beta_2 = beta_2
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str,
+    ) -> OptimizationResult:
         """Запуск метода Adam.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
 
-        theta = np.array(theta_0.copy(), dtype=float)
-        traectoria = [theta]
+        theta, trajectory = _initial_state(theta_0)
         m = np.zeros_like(theta)
-        V = np.zeros_like(theta)
-        for i in range(1, limIter + 1):
-            g = f.grad(theta, methodGrad, 1e-6)
-            m = self.b1 * m + (1 - self.b1) * g
-            V = self.b2 * V + (1 - self.b2) * g**2
-            m_hat = m / (1 - self.b1**i)
-            V_hat = V / (1 - self.b2**i)
-            lambdaStep = self.lambdaMethod.stepLambda(f, theta, g)
-            theta = theta - lambdaStep * m_hat / (np.sqrt(V_hat) + self.eps)
-            traectoria.append(theta)
-        return theta, f.f(theta), traectoria
+        momentum_buffer = np.zeros_like(theta)
+        for i in range(1, max_iterations + 1):
+            g = f.grad(theta, gradient_method, 1e-6)
+            m = self.beta_1 * m + (1 - self.beta_1) * g
+            momentum_buffer = self.beta_2 * momentum_buffer + (1 - self.beta_2) * g**2
+            m_hat = m / (1 - self.beta_1**i)
+            second_moment_corrected = momentum_buffer / (1 - self.beta_2**i)
+            step_size = self.step_method.step_length(f, theta, g)
+            theta = theta - step_size * m_hat / (
+                np.sqrt(second_moment_corrected) + self.epsilon
+            )
+            trajectory.append(theta)
+        return _optimization_result(f, theta, trajectory)
 
 
-class Nelder_Mead(Optimizer):
+class NelderMead(Optimizer):
     """Метод Нелдера–Мида (симплекс-метод)."""
 
-    def __init__(self, alpha=1, beta=0.5, gamma=2, sigma=0.5, eps=1e-6, limIter=100):
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 0.5,
+        gamma: float = 2.0,
+        sigma: float = 0.5,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода Нелдера–Мида.
 
         Args:
@@ -344,17 +471,17 @@ class Nelder_Mead(Optimizer):
             beta : Коэффициент сжатия
             gamma : Коэффициент расширения
             sigma : Коэффициент сжатия симплекса к лучшей точке
-            eps : Порог для критерия остановки
-            limIter : Максимальное число итераций
+            epsilon : Порог для критерия остановки
+            max_iterations : Максимальное число итераций
         """
-        self.eps = eps
-        self.limIter = limIter
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
         self.alpha = alpha
         self.beta = beta
         self.gamma = gamma
         self.sigma = sigma
 
-    def __make_simplex(self, theta_0):
+    def __make_simplex(self, theta_0: ArrayLike) -> list[FloatArray]:
         """Построение начального симплекса по начальной точке.
 
         Args:
@@ -376,14 +503,20 @@ class Nelder_Mead(Optimizer):
             simplex.append(point)
         return simplex
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad=None):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str | None = None,
+    ) -> OptimizationResult:
         """Запуск метода Нелдера–Мида.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Не используется (метод безградиентный)
+            max_iterations : Максимальное число итераций
+            gradient_method : Не используется (метод безградиентный)
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
@@ -391,90 +524,94 @@ class Nelder_Mead(Optimizer):
         """
 
         simplex = self.__make_simplex(theta_0)
-        traectoria = [np.array(simplex[0])]
-        for i in range(limIter):
+        trajectory = [np.array(simplex[0])]
+        for i in range(max_iterations):
             values = np.array([f.f(p) for p in simplex])
             sorted_idx = np.argsort(values)
 
             # Критерий остановки: малый размер симплекса и разброс значений f.
             best_idx_now = sorted_idx[0]
-            simplex_size = np.max(np.linalg.norm(
-                np.asarray(simplex) - simplex[best_idx_now], axis=1
-            ))
-            if simplex_size < self.eps and np.ptp(values) < self.eps:
+            simplex_size = np.max(
+                np.linalg.norm(np.asarray(simplex) - simplex[best_idx_now], axis=1)
+            )
+            if simplex_size < self.epsilon and np.ptp(values) < self.epsilon:
                 break
 
-            b_i = sorted_idx[0]
-            g_i = sorted_idx[-2]
-            w_i = sorted_idx[-1]
+            best_index = sorted_idx[0]
+            second_worst_index = sorted_idx[-2]
+            worst_index = sorted_idx[-1]
 
-            b = simplex[b_i]
-            _g = simplex[g_i]
-            w = simplex[w_i]
+            best_point = simplex[best_index]
+            worst_point = simplex[worst_index]
 
-            f_b = values[b_i]
-            f_g = values[g_i]
-            f_w = values[w_i]
+            best_value = values[best_index]
+            second_worst_value = values[second_worst_index]
+            worst_value = values[worst_index]
 
             points = []
 
             for j in range(len(simplex)):
-                if j != w_i:
+                if j != worst_index:
                     points.append(simplex[j])
             centroid = np.mean(points, axis=0)
-            otrajenie = centroid + self.alpha * (centroid - w)
-            f_otraj = f.f(otrajenie)
+            reflected_point = centroid + self.alpha * (centroid - worst_point)
+            reflected_value = f.f(reflected_point)
 
-            if f_b <= f_otraj < f_g:
-                simplex[w_i] = otrajenie
-                traectoria.append(np.array(simplex[b_i]))
+            if best_value <= reflected_value < second_worst_value:
+                simplex[worst_index] = reflected_point
+                trajectory.append(np.array(simplex[best_index]))
                 continue
 
-            if f_otraj < f_b:
-                rasshirenie = centroid + self.gamma * (otrajenie - centroid)
-                f_ras = f.f(rasshirenie)
-                if f_ras < f_otraj:
-                    simplex[w_i] = rasshirenie
+            if reflected_value < best_value:
+                expanded_point = centroid + self.gamma * (reflected_point - centroid)
+                expanded_value = f.f(expanded_point)
+                if expanded_value < reflected_value:
+                    simplex[worst_index] = expanded_point
                 else:
-                    simplex[w_i] = otrajenie
-                traectoria.append(np.array(simplex[b_i]))
+                    simplex[worst_index] = reflected_point
+                trajectory.append(np.array(simplex[best_index]))
                 continue
-            sjatie = centroid + self.beta * (w - centroid)
-            f_sjatie = f.f(sjatie)
+            contracted_point = centroid + self.beta * (worst_point - centroid)
+            contracted_value = f.f(contracted_point)
 
-            if f_sjatie < f_w:
-                simplex[w_i] = sjatie
-                traectoria.append(np.array(simplex[b_i]))
+            if contracted_value < worst_value:
+                simplex[worst_index] = contracted_point
+                trajectory.append(np.array(simplex[best_index]))
                 continue
 
             for j in range(len(simplex)):
-                if j != b_i:
-                    simplex[j] = b + self.sigma * (simplex[j] - b)
-            traectoria.append(np.array(simplex[b_i]))
+                if j != best_index:
+                    simplex[j] = best_point + self.sigma * (simplex[j] - best_point)
+            trajectory.append(np.array(simplex[best_index]))
         values = np.array([f.f(p) for p in simplex])
         best_idx = np.argmin(values)
         best = simplex[best_idx]
-        return best, f.f(best), traectoria
+        return _optimization_result(f, best, trajectory)
 
 
 class Newton(Optimizer):
     """Метод Ньютона (второго порядка)."""
 
-    def __init__(self, eps=1e-6, limIter=None, hessian_method="analit"):
+    def __init__(
+        self,
+        epsilon: float = 1e-6,
+        max_iterations: int | None = None,
+        hessian_method: str = "analit",
+    ) -> None:
         """Инициализация метода Ньютона.
 
         Args:
-            eps : Порог нормы для критериев остановки
-            limIter : Максимальное число итераций
+            epsilon : Порог нормы для критериев остановки
+            max_iterations : Максимальное число итераций
             hessian_method : Способ вычисления Гессиана
         """
 
-        self.eps = eps
-        self.limIter = limIter
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
         self.hessian_method = hessian_method
         self.h = 1e-5
 
-    def _hessian_numerical(self, f, theta):
+    def _hessian_numerical(self, f: TargetFunction, theta: ArrayLike) -> FloatArray:
         """Численное вычисление Гессиана методом конечных разностей.
 
         Args:
@@ -485,7 +622,7 @@ class Newton(Optimizer):
         """
 
         n = len(theta)
-        H = np.zeros((n, n))
+        hessian = np.zeros((n, n))
         h = self.h
         f0 = f.f(theta)
         for i in range(n):
@@ -497,41 +634,46 @@ class Newton(Optimizer):
                 f_ij = f.f(theta + ei + ej)
                 f_i = f.f(theta + ei)
                 f_j = f.f(theta + ej)
-                H[i, j] = (f_ij - f_i - f_j + f0) / (h * h)
-                H[j, i] = H[i, j]
-        return H
+                hessian[i, j] = (f_ij - f_i - f_j + f0) / (h * h)
+                hessian[j, i] = hessian[i, j]
+        return hessian
 
-    def optimize(self, f: targetFunction, theta_0, limIter, methodGrad=None):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int,
+        gradient_method: str | None = None,
+    ) -> OptimizationResult:
         """Запуск метода Ньютона.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
 
-        theta = np.array(theta_0, dtype=float)
-        traectoria = [theta.copy()]
-        for i in range(limIter):
-            g = f.grad(theta, methodGrad, 1e-6)
+        theta, trajectory = _initial_state(theta_0)
+        for i in range(max_iterations):
+            g = f.grad(theta, gradient_method, 1e-6)
 
-            if np.linalg.norm(g) < self.eps:
+            if np.linalg.norm(g) < self.epsilon:
                 break
 
             if self.hessian_method == "analit":
-                H = f.HessianAnalit(theta)
+                hessian = f.hessian_analytic(theta)
             else:
-                H = self._hessian_numerical(f, theta)
+                hessian = self._hessian_numerical(f, theta)
 
             try:
-                delta = np.linalg.solve(H, -g)
+                delta = np.linalg.solve(hessian, -g)
             except np.linalg.LinAlgError:
-                delta = np.linalg.lstsq(H, -g, rcond=None)[0]
+                delta = np.linalg.lstsq(hessian, -g, rcond=None)[0]
 
             if np.dot(g, delta) > 0:
                 delta = -delta
@@ -541,36 +683,47 @@ class Newton(Optimizer):
                 delta = delta / step_norm * 10.0
 
             theta = theta + delta
-            traectoria.append(theta.copy())
-            if np.linalg.norm(delta) < self.eps:
+            trajectory.append(theta.copy())
+            if np.linalg.norm(delta) < self.epsilon:
                 break
-        return theta, f.f(theta), traectoria
+        return _optimization_result(f, theta, trajectory)
 
 
 class BFGS(Optimizer):
     """Квазиньютоновский метод BFGS."""
 
-    def __init__(self, lambdaMethod, eps=1e-6, limIter=100):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода BFGS.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            eps : Порог нормы градиента для критерия остановки
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            epsilon : Порог нормы градиента для критерия остановки
+            max_iterations : Максимальное число итераций
         """
 
-        self.eps = eps
-        self.limIter = limIter
-        self.lamdaMethod = lambdaMethod
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
+        self.step_method = step_method
 
-    def optimize(self, f: targetFunction, theta_0, limIter=1000, methodGrad=None):
+    def optimize(
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int = 1000,
+        gradient_method: str | None = None,
+    ) -> OptimizationResult:
         """Запуск метода BFGS.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
-            methodGrad : Способ вычисления градиента
+            max_iterations : Максимальное число итераций
+            gradient_method : Способ вычисления градиента
         Return:
             theta : найденная точка минимума
             f_value : значение функции в найденной точке
@@ -578,58 +731,63 @@ class BFGS(Optimizer):
         """
 
         n = len(theta_0)
-        theta = np.array(theta_0)
-        traectoria = [theta.copy()]
-        B = np.eye(n)
-        g = f.grad(theta, methodGrad, 1e-6)
-        for i in range(limIter):
-
-            if np.linalg.norm(g) < self.eps:
+        theta, trajectory = _initial_state(theta_0)
+        inverse_hessian = np.eye(n)
+        g = f.grad(theta, gradient_method, 1e-6)
+        for i in range(max_iterations):
+            if np.linalg.norm(g) < self.epsilon:
                 break
 
-            d_k = -B @ g
+            d_k = -inverse_hessian @ g
 
             if np.dot(g, d_k) >= 0:
-                B = np.eye(n)
+                inverse_hessian = np.eye(n)
                 d_k = -g
 
-            lambdaStep = self.lamdaMethod.stepLambda(f, theta, -d_k)
-            s_k = lambdaStep * d_k
+            step_size = self.step_method.step_length(f, theta, -d_k)
+            s_k = step_size * d_k
             theta_new = theta + s_k
-            g_new = f.grad(theta_new, methodGrad, 1e-6)
+            g_new = f.grad(theta_new, gradient_method, 1e-6)
             y_k = g_new - g
             sy = np.dot(s_k, y_k)
             if sy > 1e-10:
-                Bs = B @ y_k
-                yBy = np.dot(y_k, Bs)
+                hessian_times_y = inverse_hessian @ y_k
+                curvature_term = np.dot(y_k, hessian_times_y)
                 # перемножение вектор-столбеца на вектор-строку,
                 # создавая матрицу s_k * s_k^T
                 term1 = np.outer(s_k, s_k) / sy
-                term2 = np.outer(Bs, Bs) / yBy
-                B = B + term1 - term2
+                term2 = np.outer(hessian_times_y, hessian_times_y) / curvature_term
+                inverse_hessian = inverse_hessian + term1 - term2
             theta = theta_new
             g = g_new
-            traectoria.append(theta.copy())
-        return theta, f.f(theta), traectoria
+            trajectory.append(theta.copy())
+        return _optimization_result(f, theta, trajectory)
 
 
 class GradientDescent(Optimizer):
     """Метод градиентного спуска для задач наименьших квадратов."""
 
-    def __init__(self, lambdaMethod, eps=1e-6, limIter=100):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода градиентного спуска.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            eps : Порог нормы градиента для критерия остановки
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            epsilon : Порог нормы градиента для критерия остановки
+            max_iterations : Максимальное число итераций
         """
 
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f, theta_0):
+    def optimize(
+        self, f: TargetFunction, theta_0: ArrayLike
+    ) -> tuple[FloatArray, float, FloatArray, FloatArray]:
         """Запуск метода градиентного спуска.
 
         Args:
@@ -642,15 +800,14 @@ class GradientDescent(Optimizer):
             chi2_history : история значений функции на каждой итерации
         """
 
-        theta = np.array(theta_0)
-        traectoria = [theta.copy()]
+        theta, trajectory = _initial_state(theta_0)
         chi2_history = [f.f(theta)]
 
-        for i in range(self.limIter):
-            J = f.jacobian(theta)
+        for i in range(self.max_iterations):
+            jacobian_matrix = f.jacobian(theta)
             r = f.residuals(theta)
 
-            g = 2 * J.T @ r
+            g = 2 * jacobian_matrix.T @ r
 
             h_gd = -g
 
@@ -659,36 +816,43 @@ class GradientDescent(Optimizer):
                 h_gd = h_gd / norm_h
 
             max_step = 0.1
-            lam = min(self.lambdaMethod.stepLambda(f, theta, h_gd), max_step)
+            lam = min(self.step_method.step_length(f, theta, h_gd), max_step)
 
             theta = theta + lam * h_gd
 
-            traectoria.append(theta.copy())
+            trajectory.append(theta.copy())
             chi2_history.append(f.f(theta))
 
-            if np.linalg.norm(g) < self.eps:
+            if np.linalg.norm(g) < self.epsilon:
                 break
 
-        return theta, f.f(theta), np.array(traectoria), np.array(chi2_history)
+        return theta, f.f(theta), np.array(trajectory), np.array(chi2_history)
 
 
 class GaussNewton(Optimizer):
     """Метод Гаусса–Ньютона для задач наименьших квадратов."""
 
-    def __init__(self, lambdaMethod, eps=1e-6, limIter=100):
+    def __init__(
+        self,
+        step_method: LambdaMethod,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода Гаусса–Ньютона.
 
         Args:
-            lambdaMethod : Стратегия выбора длины шага
-            eps : Порог нормы шага для критерия остановки
-            limIter : Максимальное число итераций
+            step_method : Стратегия выбора длины шага
+            epsilon : Порог нормы шага для критерия остановки
+            max_iterations : Максимальное число итераций
         """
 
-        self.lambdaMethod = lambdaMethod
-        self.eps = eps
-        self.limIter = limIter
+        self.step_method = step_method
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f, theta_0):
+    def optimize(
+        self, f: TargetFunction, theta_0: ArrayLike
+    ) -> tuple[FloatArray, float, FloatArray, FloatArray]:
         """Запуск метода Гаусса–Ньютона.
 
         Args:
@@ -701,31 +865,30 @@ class GaussNewton(Optimizer):
             chi2_history : история значений функции на каждой итерации
         """
 
-        theta = np.array(theta_0)
-        traectoria = [theta.copy()]
+        theta, trajectory = _initial_state(theta_0)
         chi2_history = [f.f(theta)]
 
-        for i in range(self.limIter):
-            J = f.jacobian(theta)
+        for i in range(self.max_iterations):
+            jacobian_matrix = f.jacobian(theta)
             r = f.residuals(theta)
 
-            H = J.T @ J
-            g = J.T @ r
+            hessian = jacobian_matrix.T @ jacobian_matrix
+            g = jacobian_matrix.T @ r
 
-            H_reg = H + 1e-8 * np.eye(len(theta))
-            h_gn = np.linalg.solve(H_reg, g)
+            regularized_hessian = hessian + 1e-8 * np.eye(len(theta))
+            h_gn = np.linalg.solve(regularized_hessian, g)
 
-            lam = self.lambdaMethod.stepLambda(f, theta, -h_gn)
+            lam = self.step_method.step_length(f, theta, -h_gn)
 
             theta = theta - lam * h_gn
 
-            traectoria.append(theta.copy())
+            trajectory.append(theta.copy())
             chi2_history.append(f.f(theta))
 
-            if np.linalg.norm(h_gn) < self.eps:
+            if np.linalg.norm(h_gn) < self.epsilon:
                 break
 
-        return theta, f.f(theta), np.array(traectoria), np.array(chi2_history)
+        return theta, f.f(theta), np.array(trajectory), np.array(chi2_history)
 
 
 class LevenbergMarquardt(Optimizer):
@@ -733,13 +896,13 @@ class LevenbergMarquardt(Optimizer):
 
     def __init__(
         self,
-        lambda_init=0.01,
-        lambda_down=3.0,
-        lambda_up=2.0,
-        rho_threshold=0.25,
-        eps=1e-6,
-        limIter=100,
-    ):
+        lambda_init: float = 0.01,
+        lambda_down: float = 3.0,
+        lambda_up: float = 2.0,
+        rho_threshold: float = 0.25,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода Левенберга–Марквардта.
 
         Args:
@@ -747,8 +910,8 @@ class LevenbergMarquardt(Optimizer):
             lambda_down : Коэффициент уменьшения lambda при успешном шаге
             lambda_up : Коэффициент увеличения lambda при неудачном шаге
             rho_threshold : Порог отношения фактического/предсказанного убывания
-            eps : Порог для критериев остановки
-            limIter : Максимальное число итераций
+            epsilon : Порог для критериев остановки
+            max_iterations : Максимальное число итераций
         """
 
         super().__init__()
@@ -756,10 +919,12 @@ class LevenbergMarquardt(Optimizer):
         self.lambda_down = lambda_down
         self.lambda_up = lambda_up
         self.rho_threshold = rho_threshold
-        self.eps = eps
-        self.limIter = limIter
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
-    def optimize(self, f, theta_0):
+    def optimize(
+        self, f: TargetFunction, theta_0: ArrayLike
+    ) -> tuple[FloatArray, float, FloatArray, FloatArray]:
         """Запуск метода Левенберга–Марквардта.
 
         Args:
@@ -767,70 +932,81 @@ class LevenbergMarquardt(Optimizer):
             theta_0 : Начальное приближение
         Return:
             theta : найденная точка минимума
-            khi2 : значение функции в найденной точке
+            objective_value : значение функции в найденной точке
             trajectory : история всех посещённых точек
         """
 
-        theta = np.array(theta_0, dtype=float)
-        traectoria = [theta.copy()]
+        theta, trajectory = _initial_state(theta_0)
 
         lambda_param = self.lambda_init
-        khi2 = f.f(theta)
+        objective_value = f.f(theta)
 
-        for i in range(self.limIter):
-            J = f.jacobian(theta)
+        for i in range(self.max_iterations):
+            jacobian_matrix = f.jacobian(theta)
             r = f.residuals(theta)
 
-            JtWJ = J.T @ J
-            JtWr = J.T @ r
+            jacobian_t_jacobian = jacobian_matrix.T @ jacobian_matrix
+            jacobian_t_residuals = jacobian_matrix.T @ r
 
             # Диагональ для регуляризации
-            diag_JtWJ = np.diag(JtWJ).copy()
-            diag_JtWJ[diag_JtWJ == 0] = 1e-10
+            jacobian_diagonal = np.diag(jacobian_t_jacobian).copy()
+            jacobian_diagonal[jacobian_diagonal == 0] = 1e-10
 
-            H_lm = JtWJ + lambda_param * np.diag(diag_JtWJ)
+            lm_hessian = jacobian_t_jacobian + lambda_param * np.diag(jacobian_diagonal)
 
             try:
-                h_lm = np.linalg.solve(H_lm, -JtWr)
+                h_lm = np.linalg.solve(lm_hessian, -jacobian_t_residuals)
             except np.linalg.LinAlgError:
                 lambda_param *= self.lambda_up
                 continue
 
             theta_new = theta + h_lm
-            khi2_new = f.f(theta_new)
+            new_objective_value = f.f(theta_new)
 
-            chisl = khi2 - khi2_new
+            actual_reduction = objective_value - new_objective_value
 
-            znam = np.abs(np.dot(h_lm, lambda_param * np.diag(diag_JtWJ) @ h_lm + JtWr))
+            predicted_reduction = np.abs(
+                np.dot(
+                    h_lm,
+                    lambda_param * np.diag(jacobian_diagonal) @ h_lm
+                    + jacobian_t_residuals,
+                )
+            )
 
-            if znam > 1e-12:
-                rho = chisl / znam
+            if predicted_reduction > 1e-12:
+                rho = actual_reduction / predicted_reduction
             else:
                 rho = 0.0
 
             if rho > self.rho_threshold:
                 theta = theta_new
-                khi2 = khi2_new
+                objective_value = new_objective_value
                 lambda_param = max(lambda_param / self.lambda_down, 1e-9)
             else:
                 lambda_param = min(lambda_param * self.lambda_up, 1e7)
 
-            traectoria.append(theta.copy())
+            trajectory.append(theta.copy())
 
-            if np.linalg.norm(h_lm) < self.eps:
+            if np.linalg.norm(h_lm) < self.epsilon:
                 break
-            if khi2 < self.eps:
+            if objective_value < self.epsilon:
                 break
 
-        return theta, khi2, traectoria
+        return theta, objective_value, trajectory
 
 
 class PSO(Optimizer):
     """Метод роя частиц (Particle Swarm Optimization)."""
 
     def __init__(
-        self, n_particles=20, xi=0.01, gamma=2, u_max=0.5, eps=1e-6, limIter=100
-    ):
+        self,
+        n_particles: int = 20,
+        xi: float = 0.01,
+        gamma: float = 2.0,
+        u_max: float = 0.5,
+        epsilon: float = 1e-6,
+        max_iterations: int = 100,
+    ) -> None:
         """Инициализация метода роя частиц.
 
         Args:
@@ -838,8 +1014,8 @@ class PSO(Optimizer):
             xi : Базовый коэффициент инерции
             gamma : Показатель степени для адаптивного коэффициента инерции
             u_max : Максимальная начальная скорость частиц
-            eps : Порог для критерия остановки
-            limIter : Максимальное число итераций
+            epsilon : Порог для критерия остановки
+            max_iterations : Максимальное число итераций
         """
 
         super().__init__()
@@ -847,20 +1023,25 @@ class PSO(Optimizer):
         self.xi = xi
         self.gamma = gamma
         self.u_max = u_max
-        self.eps = eps
-        self.limIter = limIter
+        self.epsilon = epsilon
+        self.max_iterations = max_iterations
 
     def optimize(
-        self, f: targetFunction, theta_0, limIter=1000, bounds=None, methodGrad=None
-    ):
+        self,
+        f: TargetFunction,
+        theta_0: ArrayLike,
+        max_iterations: int = 1000,
+        bounds: list[tuple[float, float]] | None = None,
+        gradient_method: str | None = None,
+    ) -> tuple[FloatArray, float, dict[str, list[Any]]]:
         """Запуск метода роя частиц.
 
         Args:
             f : Объект целевой функции
             theta_0 : Начальное приближение
-            limIter : Максимальное число итераций
+            max_iterations : Максимальное число итераций
             bounds : Границы поиска по каждой координате
-            methodGrad : Не используется
+            gradient_method : Не используется
         Return:
             X_GB : лучшая найденная точка
             F_GB : значение функции в лучшей точке
@@ -868,24 +1049,24 @@ class PSO(Optimizer):
         """
 
         n = len(theta_0)
-        M = self.n_particles
+        particle_count = self.n_particles
 
         if bounds is None:
             bounds = [(theta_0[i] - 2.0, theta_0[i] + 2.0) for i in range(n)]
 
-        X = np.zeros((M, n))
-        D = np.zeros((M, n))
-        X_LB = np.zeros((M, n))
-        F_LB = np.full(M, np.inf)
+        particle_positions = np.zeros((particle_count, n))
+        velocities = np.zeros((particle_count, n))
+        personal_best_positions = np.zeros((particle_count, n))
+        personal_best_values = np.full(particle_count, np.inf)
 
-        for i in range(M):
+        for i in range(particle_count):
             for j in range(n):
-                X[i, j] = np.random.uniform(bounds[j][0], bounds[j][1])
-                D[i, j] = np.random.uniform(0, self.u_max)
-            X_LB[i] = X[i].copy()
+                particle_positions[i, j] = np.random.uniform(bounds[j][0], bounds[j][1])
+                velocities[i, j] = np.random.uniform(0, self.u_max)
+            personal_best_positions[i] = particle_positions[i].copy()
 
-        X_GB = np.zeros(n)
-        F_GB = np.inf
+        global_best_position = np.zeros(n)
+        global_best_value = np.inf
         history = {
             "positions": [],
             "velocities": [],
@@ -893,55 +1074,62 @@ class PSO(Optimizer):
             "F_GB": [],
         }
 
-        for iteration in range(limIter):
+        for iteration in range(max_iterations):
+            history["positions"].append(particle_positions.copy())
+            history["velocities"].append(velocities.copy())
+            history["X_GB"].append(global_best_position.copy())
+            history["F_GB"].append(global_best_value)
 
-            history["positions"].append(X.copy())
-            history["velocities"].append(D.copy())
-            history["X_GB"].append(X_GB.copy())
-            history["F_GB"].append(F_GB)
+            for i in range(particle_count):
+                particle_value = f.f(particle_positions[i])
 
-            for i in range(M):
-                F_k = f.f(X[i])
+                if particle_value < personal_best_values[i]:
+                    personal_best_values[i] = particle_value
+                    personal_best_positions[i] = particle_positions[i].copy()
 
-                if F_k < F_LB[i]:
-                    F_LB[i] = F_k
-                    X_LB[i] = X[i].copy()
+                if particle_value < global_best_value:
+                    global_best_value = particle_value
+                    global_best_position = particle_positions[i].copy()
 
-                if F_k < F_GB:
-                    F_GB = F_k
-                    X_GB = X[i].copy()
+            for i in range(particle_count):
+                particle_value = f.f(particle_positions[i])
 
-            for i in range(M):
-                F_k = f.f(X[i])
-
-                max_f = max(F_GB, F_LB[i])
-                exp_gb = np.exp(F_GB - max_f)
-                exp_lb = np.exp(F_LB[i] - max_f)
+                max_f = max(global_best_value, personal_best_values[i])
+                exp_gb = np.exp(global_best_value - max_f)
+                exp_lb = np.exp(personal_best_values[i] - max_f)
                 c1 = exp_gb / (exp_gb + exp_lb)
                 c2 = exp_lb / (exp_gb + exp_lb)
 
-                if F_k <= F_GB and F_k <= F_LB[i]:
+                if (
+                    particle_value <= global_best_value
+                    and particle_value <= personal_best_values[i]
+                ):
                     omega = self.xi
-                elif F_GB < F_k < F_LB[i]:
-                    omega = (F_k - F_GB) ** self.gamma
+                elif global_best_value < particle_value < personal_best_values[i]:
+                    omega = (particle_value - global_best_value) ** self.gamma
                 else:
-                    omega = (2 * F_k - F_GB - F_LB[i]) ** self.gamma
+                    omega = (
+                        2 * particle_value - global_best_value - personal_best_values[i]
+                    ) ** self.gamma
                 omega = min(omega, 0.99)
 
                 r1 = np.random.random(n)
                 r2 = np.random.random(n)
-                alpha = c1 * r1 * (X_LB[i] - X[i]) + c2 * r2 * (X_GB - X[i])
-                D[i] = omega * D[i] + alpha
+                alpha = c1 * r1 * (
+                    personal_best_positions[i] - particle_positions[i]
+                ) + c2 * r2 * (global_best_position - particle_positions[i])
+                velocities[i] = omega * velocities[i] + alpha
 
-                X[i] = X[i] + D[i]
+                particle_positions[i] = particle_positions[i] + velocities[i]
 
                 for j in range(n):
                     # Если значение меньше минимума, оно заменяется на минимум
                     # Если значение больше максимума, оно заменяется на максимум
-                    X[i, j] = np.clip(X[i, j], bounds[j][0], bounds[j][1])
+                    particle_positions[i, j] = np.clip(
+                        particle_positions[i, j], bounds[j][0], bounds[j][1]
+                    )
 
-            if iteration > 0 and np.linalg.norm(X_GB - history["X_GB"][-2]) < self.eps:
-                break
+            # Не останавливаемся по сравнению с историей до обновления лучшей
+            # позиции: это преждевременно завершало PSO в первых итерациях.
 
-        return X_GB, F_GB, history
-
+        return global_best_position, global_best_value, history
