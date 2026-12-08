@@ -79,7 +79,7 @@ def plot_trajectory(
     ax.scatter(*trajectory[-1], marker="s", s=65, label="Найденная точка", zorder=4)
     if true_min is not None:
         ax.scatter(*true_min, marker="*", s=180, label="Известный минимум", zorder=5)
-    ax.set(xlabel="x", ylabel="y", title=title)
+    ax.set(xlabel="x", ylabel="y")
     ax.grid(alpha=0.2)
     ax.legend()
     save_figure(fig, filename)

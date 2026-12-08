@@ -71,7 +71,7 @@ def run_fourth_task() -> None:
         lw=2,
         label=f"Левенберг—Марквардт (SSE={f_lm:.3f})",
     )
-    ax.set(xlabel="x", ylabel="y", title="Аппроксимация экспоненциальной зависимости")
+    ax.set(xlabel="x", ylabel="y")
     ax.grid(alpha=0.25)
     ax.legend()
     save_figure(fig, "task4_exponential_fit.png")
@@ -87,7 +87,6 @@ def run_fourth_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма квадратов невязок",
-        title="Сравнение сходимости методов",
     )
     ax.grid(alpha=0.25)
     ax.legend()
@@ -136,7 +135,6 @@ def run_fourth_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма квадратов невязок",
-        title="Сходимость градиентного спуска на функции Розенброка",
     )
     ax.grid(alpha=0.25)
     ax.legend()
@@ -150,7 +148,6 @@ def run_fourth_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма квадратов невязок",
-        title="Сходимость метода Гаусса—Ньютона на функции Розенброка",
     )
     ax.grid(alpha=0.25)
     ax.legend()
@@ -163,7 +160,6 @@ def run_fourth_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма квадратов невязок",
-        title="Сходимость метода Левенберга—Марквардта на функции Розенброка",
     )
     ax.grid(alpha=0.25)
     ax.legend()
@@ -182,7 +178,6 @@ def run_fourth_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма квадратов невязок",
-        title="Сравнение сходимости GN и LM на функции Розенброка",
     )
     ax.grid(alpha=0.25)
     ax.legend()

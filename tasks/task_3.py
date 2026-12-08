@@ -37,6 +37,5 @@ def run_third_task() -> None:
     ax.set_yscale("log")
     ax.set_xlabel("Итерация")
     ax.set_ylabel("f(x)")
-    ax.set_title("Сходимость Nelder–Mead для 6-мерной функции Розенброка")
     ax.grid(alpha=0.25)
     save_figure(fig, "task3_rosenbrock_6d_convergence.png")

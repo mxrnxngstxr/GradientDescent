@@ -285,7 +285,6 @@ def run_jacov_task() -> None:
     labels = [f"Экзамен {i + 1}" for i in range(n_subjects)]
     bars = ax.bar(labels, theta)
     ax.set_ylabel("Время подготовки")
-    ax.set_title("Оптимальное распределение времени")
     ax.grid(axis="y", alpha=0.25)
     for bar, p in zip(bars, probabilities):
         ax.text(
@@ -303,7 +302,6 @@ def run_jacov_task() -> None:
     ax.set(
         xlabel="Итерация",
         ylabel="Сумма вероятностей",
-        title="Изменение целевой функции при проекционном спуске",
     )
     ax.grid(alpha=0.25)
     save_figure(fig, "task5_optimization_history.png")

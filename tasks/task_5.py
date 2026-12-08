@@ -68,7 +68,6 @@ def run_pso_task() -> None:
         ax.set(
             xlabel="Итерация",
             ylabel="Лучшее значение f(x)",
-            title=f"Сходимость PSO: {name}",
         )
         ax.grid(alpha=0.25)
         save_figure(fig, f"task5_pso_{name.lower()}_convergence.png")
