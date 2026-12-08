@@ -1,4 +1,4 @@
-"""Построение графиков и печать таблиц результатов."""
+"""Построение графиков и таблиц результатов."""
 
 from collections.abc import Sequence
 from typing import Any

@@ -1,4 +1,4 @@
-"""Задача Якова: оптимальное распределение времени подготовки."""
+"""Задача Якова."""
 
 import time
 from typing import Sequence
@@ -10,7 +10,7 @@ from numpy.typing import ArrayLike
 from realization.functions import FloatArray, TargetFunction
 from realization.methods import BFGS, FGD, OptimizationResult
 from realization.plots import print_table, save_figure
-from realization.steps import FixLambda
+from realization.steps import FixLambda, TernarySearch
 
 
 class ExamProblem(TargetFunction):
@@ -109,7 +109,7 @@ class ExamProblem(TargetFunction):
         grad = np.zeros(self.num_exams)
         for i in range(self.num_exams):
             if t[i] < 0:
-                grad[i] += -2 * t[i]
+                grad[i] += 2 * t[i]
         s = np.sum(t) - self.time_budget
         if s > 0:
             for i in range(self.num_exams):
@@ -234,7 +234,8 @@ def run_jacov_task() -> None:
     # Мультизапуск: сравнение BFGS со штрафом и градиентного спуска
     # с проекцией на допустимое множество (100 независимых стартов).
     rng = np.random.default_rng(42)
-    multistart_rows = []
+    bfgs_endpoints: list[FloatArray] = []
+    projected_endpoints: list[FloatArray] = []
     for run_id in range(1, 101):
         start_run = problem.project(rng.uniform(0.0, total_time, size=n_subjects))
 
@@ -245,7 +246,7 @@ def run_jacov_task() -> None:
             parameter_b=parameter_b,
             use_penalty=True,
         )
-        bfgs = BFGS(FixLambda(0.001), epsilon=1e-6, max_iterations=250)
+        bfgs = BFGS(TernarySearch(max_step_size=0.1, epsilon=1e-5), epsilon=1e-6, max_iterations=250)
         t0 = time.perf_counter()
         p_bfgs, v_bfgs, tr_bfgs = bfgs.optimize(
             penalty_problem, start_run.copy(), 250, gradient_method="analit"
@@ -261,20 +262,36 @@ def run_jacov_task() -> None:
             problem, start_run.copy(), gradient_method="analit"
         )
         time_proj = time.perf_counter() - t0
-        multistart_rows.append(
+        bfgs_endpoints.append(np.asarray(p_bfgs, dtype=float))
+        projected_endpoints.append(np.asarray(p_proj, dtype=float))
+
+    def summarize_multistart(endpoints: list[FloatArray]) -> list[list[str]]:
+        """Группирует результаты 100 запусков по конечным точкам."""
+        groups: dict[tuple[float, ...], list[float]] = {}
+        for endpoint in endpoints:
+            projected = problem.project(endpoint)
+            key = tuple(np.round(projected, 1))
+            groups.setdefault(key, []).append(problem.total_probability(projected))
+
+        ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
+        return [
             [
-                run_id,
-                f"{problem.total_probability(p_bfgs):.8f}",
-                f"{time_bfgs:.5f}",
-                f"{problem.total_probability(p_proj):.8f}",
-                f"{time_proj:.5f}",
+                ", ".join(f"{coordinate:.1f}" for coordinate in point),
+                str(len(values)),
+                f"{float(np.mean(values)):.4f}",
             ]
-        )
+            for point, values in ordered
+        ]
 
     print_table(
-        ["Запуск", "BFGS: сумма P", "BFGS, с", "FGD+проекция: сумма P", "FGD, с"],
-        multistart_rows,
-        "Мультизапуск: 100 начальных точек",
+        ["Θ (точка окончания)", "N (число траекторий)", "F (значение в точке)"],
+        summarize_multistart(bfgs_endpoints),
+        "Результаты мультизапуска метода BFGS со штрафной функцией (100 запусков)",
+    )
+    print_table(
+        ["Θ (точка окончания)", "N (число траекторий)", "F (значение в точке)"],
+        summarize_multistart(projected_endpoints),
+        "Результаты мультизапуска метода FGD с проекциями (100 запусков)",
     )
 
     probabilities = [

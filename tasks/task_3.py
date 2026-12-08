@@ -1,4 +1,4 @@
-"""Экспериментальная часть: third task ."""
+"""Третье задание."""
 
 import matplotlib.pyplot as plt
 import numpy as np

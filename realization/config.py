@@ -1,4 +1,4 @@
-"""Единые настройки лабораторной работы."""
+"""Настройки заданий."""
 
 from tasks.jacov_task import run_jacov_task
 from tasks.task_1 import run_first_task

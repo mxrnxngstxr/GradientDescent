@@ -1,4 +1,4 @@
-"""Метод роя частиц: графики для функций из раздела 3.12."""
+"""Метод роя частиц."""
 
 import matplotlib.pyplot as plt
 import numpy as np

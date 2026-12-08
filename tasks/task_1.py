@@ -1,4 +1,4 @@
-"""Градиентные, адаптивные и методы второго порядка (рис. 1–22, 25–29)."""
+"""Градиентные, адаптивные и методы второго порядка."""
 
 import numpy as np
 
@@ -78,7 +78,7 @@ def run_first_task() -> None:
             (
                 "Momentum",
                 MomentumGD(
-                    FixLambda(0.0005),
+                    TernarySearch(max_step_size=0.1, epsilon=1e-5),
                     momentum_coefficient=0.9,
                     epsilon=1e-7,
                     max_iterations=3000,

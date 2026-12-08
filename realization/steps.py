@@ -1,4 +1,4 @@
-"""Стратегии выбора длины шага."""
+"""Выбора длины шага."""
 
 from abc import ABC, abstractmethod
 

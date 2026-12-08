@@ -1,4 +1,4 @@
-"""Алгоритмы численной оптимизации."""
+"""Алгоритмы оптимизации."""
 
 from abc import ABC, abstractmethod
 from typing import Any, TypeAlias
