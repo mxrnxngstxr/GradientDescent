@@ -996,7 +996,25 @@ class LevenbergMarquardt(Optimizer):
 
 
 class PSO(Optimizer):
-    """Метод роя частиц (Particle Swarm Optimization)."""
+    """Метод роя частиц.
+
+    Коэффициенты обучения c1, c2 и коэффициент
+    инерции ω не являются константами, а зависят от частицы:
+
+        c1_k = exp(F_GB) / (exp(F_GB) + exp(F_k^LB))
+        c2_k = exp(F_k^LB) / (exp(F_GB) + exp(F_k^LB))
+
+               ⎧ ξ                          , F_k <= F_GB и F_k <= F_k^LB
+        ω_k =  ⎨ (F_k - F_GB)^γ             , F_GB < F_k < F_k^LB
+               ⎩ (2F_k - F_GB - F_k^LB)^γ   , F_GB < F_k и F_k^LB < F_k
+
+    Обновление частицы:
+
+        D_new = ω_k * D_old + c1_k * r1 * (X_k^LB - X_k) + c2_k * r2 * (X_GB - X_k)
+        X_new = X_k + D_new
+
+    Критерий остановки: |F_k^LB - F_GB| < ε для всех частиц.
+    """
 
     def __init__(
         self,
@@ -1006,16 +1024,19 @@ class PSO(Optimizer):
         u_max: float = 0.5,
         epsilon: float = 1e-6,
         max_iterations: int = 100,
+        omega_max: float = 0.99,
     ) -> None:
         """Инициализация метода роя частиц.
 
         Args:
             n_particles : Количество частиц в рое
-            xi : Базовый коэффициент инерции
-            gamma : Показатель степени для адаптивного коэффициента инерции
-            u_max : Максимальная начальная скорость частиц
-            epsilon : Порог для критерия остановки
+            xi : Коэффициент инерции ξ для частицы, обновившей глобальный минимум
+            gamma : Показатель степени γ в адаптивном коэффициенте инерции
+            u_max : Максимальная по модулю начальная скорость частиц
+            epsilon : Порог ε критерия остановки |F_k^LB - F_GB| < ε
             max_iterations : Максимальное число итераций
+            omega_max : Верхняя граница ω (защита от расходимости, когда
+                значения функции велики и (F_k - F_GB)^γ становится огромным)
         """
 
         super().__init__()
@@ -1025,6 +1046,48 @@ class PSO(Optimizer):
         self.u_max = u_max
         self.epsilon = epsilon
         self.max_iterations = max_iterations
+        self.omega_max = omega_max
+
+    @staticmethod
+    def _learning_factors(
+        f_global: float, f_local: FloatArray
+    ) -> tuple[FloatArray, FloatArray]:
+        """Коэффициенты c1_k, c2_k по формуле (7) статьи.
+
+        Это softmax от пары (F_GB, F_k^LB); вычисляется в устойчивой форме,
+        чтобы exp не переполнялся при больших значениях функции.
+        """
+        shift = np.maximum(f_global, f_local)
+        exp_global = np.exp(f_global - shift)
+        exp_local = np.exp(f_local - shift)
+        total = exp_global + exp_local
+        return exp_global / total, exp_local / total
+
+    def _inertia(
+        self, f_now: FloatArray, f_global: float, f_local: FloatArray
+    ) -> FloatArray:
+        """Коэффициент инерции ω_k по формуле (8) статьи.
+
+        f_global и f_local здесь - лучшие значения, известные ДО учёта
+        текущего значения F_k, иначе второй случай (F_k лучше личного
+        рекорда, но не лучше глобального) был бы недостижим.
+        """
+        improved_global = (f_now <= f_global) & (f_now <= f_local)
+        improved_local = (f_global < f_now) & (f_now < f_local)
+        # Разность неотрицательна во всех ветках, где она используется.
+        diff_local = np.maximum(f_now - f_global, 0.0)
+        diff_worse = np.maximum(2.0 * f_now - f_global - f_local, 0.0)
+        with np.errstate(over="ignore"):
+            omega = np.where(
+                improved_global,
+                self.xi,
+                np.where(
+                    improved_local,
+                    diff_local**self.gamma,
+                    diff_worse**self.gamma,
+                ),
+            )
+        return np.minimum(omega, self.omega_max)
 
     def optimize(
         self,
@@ -1038,7 +1101,7 @@ class PSO(Optimizer):
 
         Args:
             f : Объект целевой функции
-            theta_0 : Начальное приближение
+            theta_0 : Начальное приближение (одна из частиц стартует отсюда)
             max_iterations : Максимальное число итераций
             bounds : Границы поиска по каждой координате
             gradient_method : Не используется
@@ -1048,88 +1111,77 @@ class PSO(Optimizer):
             history : словарь с историей (positions, velocities, X_GB, F_GB)
         """
 
+        theta_0 = np.asarray(theta_0, dtype=float)
         n = len(theta_0)
-        particle_count = self.n_particles
+        count = self.n_particles
 
         if bounds is None:
             bounds = [(theta_0[i] - 2.0, theta_0[i] + 2.0) for i in range(n)]
+        low = np.array([b[0] for b in bounds], dtype=float)
+        high = np.array([b[1] for b in bounds], dtype=float)
 
-        particle_positions = np.zeros((particle_count, n))
-        velocities = np.zeros((particle_count, n))
-        personal_best_positions = np.zeros((particle_count, n))
-        personal_best_values = np.full(particle_count, np.inf)
+        # (i) случайная инициализация частиц; нулевая частица - заданная точка
+        positions = np.random.uniform(low, high, size=(count, n))
+        positions[0] = np.clip(theta_0, low, high)
+        # D_old на первой итерации задаётся случайно
+        displacement = np.random.uniform(-self.u_max, self.u_max, size=(count, n))
 
-        for i in range(particle_count):
-            for j in range(n):
-                particle_positions[i, j] = np.random.uniform(bounds[j][0], bounds[j][1])
-                velocities[i, j] = np.random.uniform(0, self.u_max)
-            personal_best_positions[i] = particle_positions[i].copy()
-
-        global_best_position = np.zeros(n)
-        global_best_value = np.inf
-        history = {
+        history: dict[str, list[Any]] = {
             "positions": [],
             "velocities": [],
             "X_GB": [],
             "F_GB": [],
         }
 
+        # (ii) значения функции и (iii) локальные/глобальные лучшие
+        values = np.array([f.f(x) for x in positions], dtype=float)
+        local_best_values = values.copy()
+        local_best_positions = positions.copy()
+        best = int(np.argmin(values))
+        global_best_value = float(values[best])
+        global_best_position = positions[best].copy()
+        # лучшие значения «прошлой итерации» для выбора ω; на первой итерации
+        # прошлого нет, поэтому используются начальные лучшие значения
+        prev_local = local_best_values.copy()
+        prev_global = global_best_value
+
         for iteration in range(max_iterations):
-            history["positions"].append(particle_positions.copy())
-            history["velocities"].append(velocities.copy())
+            if iteration > 0:
+                values = np.array([f.f(x) for x in positions], dtype=float)
+                prev_local = local_best_values.copy()
+                prev_global = global_best_value
+
+                better = values < local_best_values
+                local_best_values[better] = values[better]
+                local_best_positions[better] = positions[better]
+
+                best = int(np.argmin(values))
+                if values[best] < global_best_value:
+                    global_best_value = float(values[best])
+                    global_best_position = positions[best].copy()
+
+            history["positions"].append(positions.copy())
+            history["velocities"].append(displacement.copy())
             history["X_GB"].append(global_best_position.copy())
             history["F_GB"].append(global_best_value)
 
-            for i in range(particle_count):
-                particle_value = f.f(particle_positions[i])
+            # (iv) критерий остановки: |F_k^LB - F_GB| < ε для любой частицы
+            if np.all(np.abs(local_best_values - global_best_value) < self.epsilon):
+                break
 
-                if particle_value < personal_best_values[i]:
-                    personal_best_values[i] = particle_value
-                    personal_best_positions[i] = particle_positions[i].copy()
+            omega = self._inertia(values, prev_global, prev_local)
+            c1, c2 = self._learning_factors(global_best_value, local_best_values)
 
-                if particle_value < global_best_value:
-                    global_best_value = particle_value
-                    global_best_position = particle_positions[i].copy()
-
-            for i in range(particle_count):
-                particle_value = f.f(particle_positions[i])
-
-                max_f = max(global_best_value, personal_best_values[i])
-                exp_gb = np.exp(global_best_value - max_f)
-                exp_lb = np.exp(personal_best_values[i] - max_f)
-                c1 = exp_gb / (exp_gb + exp_lb)
-                c2 = exp_lb / (exp_gb + exp_lb)
-
-                if (
-                    particle_value <= global_best_value
-                    and particle_value <= personal_best_values[i]
-                ):
-                    omega = self.xi
-                elif global_best_value < particle_value < personal_best_values[i]:
-                    omega = (particle_value - global_best_value) ** self.gamma
-                else:
-                    omega = (
-                        2 * particle_value - global_best_value - personal_best_values[i]
-                    ) ** self.gamma
-                omega = min(omega, 0.99)
-
-                r1 = np.random.random(n)
-                r2 = np.random.random(n)
-                alpha = c1 * r1 * (
-                    personal_best_positions[i] - particle_positions[i]
-                ) + c2 * r2 * (global_best_position - particle_positions[i])
-                velocities[i] = omega * velocities[i] + alpha
-
-                particle_positions[i] = particle_positions[i] + velocities[i]
-
-                for j in range(n):
-                    # Если значение меньше минимума, оно заменяется на минимум
-                    # Если значение больше максимума, оно заменяется на максимум
-                    particle_positions[i, j] = np.clip(
-                        particle_positions[i, j], bounds[j][0], bounds[j][1]
-                    )
-
-            # Не останавливаемся по сравнению с историей до обновления лучшей
-            # позиции: это преждевременно завершало PSO в первых итерациях.
+            r1 = np.random.random((count, n))
+            r2 = np.random.random((count, n))
+            displacement = (
+                omega[:, None] * displacement
+                + c1[:, None] * r1 * (local_best_positions - positions)
+                + c2[:, None] * r2 * (global_best_position - positions)
+            )
+            new_positions = np.clip(positions + displacement, low, high)
+            # D_old - фактическое смещение (с учётом отсечения по границам)
+            displacement = new_positions - positions
+            positions = new_positions
 
         return global_best_position, global_best_value, history
