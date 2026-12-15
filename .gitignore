@@ -1,0 +1,16 @@
+# Виртуальные окружения
+.venv/
+venv/
+env/
+
+# Кэш Python
+__pycache__/
+*.py[cod]
+
+# PyCharm и VS Code
+.idea/
+.vscode/
+
+# Системные файлы
+.DS_Store
+Thumbs.db
